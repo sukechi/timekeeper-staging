@@ -275,19 +275,46 @@ function parseScheduleInput(timeStr, secStr) {
   };
 }
 
-// TM定時自動開始: ドラムロール選択の計算（純粋関数。スクロール位置⇔値の変換）
+// TM定時自動開始: ドラムロール選択の計算（純粋関数。ループ式: 59→0 / 23→0 と循環する）
 var DRUM_ITEM_H = 36;
-function drumClampValue(v, count) {
+var DRUM_CYCLES = 7; // 同じ並びを7周期分並べ、中央周期を基準に回す
+var DRUM_MID_CYCLE = 3; // 中央周期の番号（0始まり）
+function drumModValue(v, count) {
   var n = Math.round(Number(v) || 0);
-  if (n < 0) return 0;
-  if (n > count - 1) return count - 1;
-  return n;
+  return ((n % count) + count) % count;
 }
 function drumValueFromScroll(scrollTop, itemH, count) {
-  return drumClampValue(Math.round((scrollTop || 0) / itemH), count);
+  return drumModValue(Math.round((scrollTop || 0) / itemH), count);
 }
-function drumScrollTopForValue(v, itemH) {
-  return v * itemH;
+function drumCenterScrollTop(v, itemH, count) {
+  return (DRUM_MID_CYCLE * count + drumModValue(v, count)) * itemH;
+}
+function drumScrollTopForValue(v, itemH, count) {
+  return drumCenterScrollTop(v, itemH, count);
+}
+// 現在位置から最も近い「値vの出現位置」のscrollTop（境界を跨ぐ最短経路）
+function drumNearestScrollTop(scrollTop, v, itemH, count) {
+  var cur = Math.round((scrollTop || 0) / itemH);
+  var val = drumModValue(v, count);
+  var cyc = Math.floor(cur / count);
+  var best = null;
+  for (var c = cyc - 1; c <= cyc + 1; c++) {
+    var idx = c * count + val;
+    if (idx < 0 || idx >= DRUM_CYCLES * count) continue;
+    if (best === null || Math.abs(idx - cur) < Math.abs(best - cur)) best = idx;
+  }
+  return (best === null ? DRUM_MID_CYCLE * count + val : best) * itemH;
+}
+// 端の周期に入ったら、見た目が同じ中央寄りの位置へ跳ぶ（値・見た目は不変）
+function drumRecenterScrollTop(scrollTop, itemH, count) {
+  var idx = Math.round((scrollTop || 0) / itemH);
+  if (idx < count) return scrollTop + DRUM_MID_CYCLE * count * itemH;
+  if (idx >= (DRUM_CYCLES - 1) * count) return scrollTop - DRUM_MID_CYCLE * count * itemH;
+  return scrollTop;
+}
+function drumCircularDist(a, b, count) {
+  var d = Math.abs(drumModValue(a, count) - drumModValue(b, count));
+  return Math.min(d, count - d);
 }
 function isValidScheduleHms(h, m, s) {
   return Number.isInteger(h) && Number.isInteger(m) && Number.isInteger(s) && h >= 0 && h <= 23 && m >= 0 && m <= 59 && s >= 0 && s <= 59;
@@ -303,7 +330,7 @@ function scheduleInitialHms(scheduledAt, virtualNow) {
   };
 }
 
-// TM定時自動開始: ドラムロール選択列（時・分・秒）。縦に回して中央の行を選ぶ。タップでも選べる。
+// TM定時自動開始: ドラムロール選択列（時・分・秒）。縦に回して中央の行を選ぶ。タップでも選べる。端で止まらず循環する。
 function DrumColumn(props) {
   var count = props.count,
     value = props.value,
@@ -315,7 +342,7 @@ function DrumColumn(props) {
   var scrollToValue = function scrollToValue(v, smooth) {
     var el = ref.current;
     if (!el) return;
-    var top = drumScrollTopForValue(v, DRUM_ITEM_H);
+    var top = drumNearestScrollTop(el.scrollTop, v, DRUM_ITEM_H, count);
     if (Math.abs(el.scrollTop - top) < 1) return;
     if (smooth && el.scrollTo) {
       try {
@@ -329,12 +356,13 @@ function DrumColumn(props) {
     el.scrollTop = top;
   };
   useEffect(function () {
-    scrollToValue(value, false);
+    var el = ref.current;
+    if (el) el.scrollTop = drumCenterScrollTop(value, DRUM_ITEM_H, count);
   }, []);
   useEffect(function () {
     var el = ref.current;
     if (!el) return;
-    if (Math.abs(el.scrollTop - drumScrollTopForValue(value, DRUM_ITEM_H)) > DRUM_ITEM_H) scrollToValue(value, true);
+    if (drumValueFromScroll(el.scrollTop, DRUM_ITEM_H, count) !== value) scrollToValue(value, true);
   }, [value]);
   var handleScroll = function handleScroll() {
     if (rafRef.current) return;
@@ -342,12 +370,19 @@ function DrumColumn(props) {
       rafRef.current = 0;
       var el = ref.current;
       if (!el) return;
+      var adj = drumRecenterScrollTop(el.scrollTop, DRUM_ITEM_H, count);
+      if (adj !== el.scrollTop) el.scrollTop = adj;
       var v = drumValueFromScroll(el.scrollTop, DRUM_ITEM_H, count);
       if (v !== value) onChange(v);
     });
   };
+  var handleTap = function handleTap(idx) {
+    var v = drumModValue(idx, count);
+    onChange(v);
+    scrollToValue(v, true);
+  };
   var items = [];
-  for (var i = 0; i < count; i++) items.push(i);
+  for (var i = 0; i < DRUM_CYCLES * count; i++) items.push(i);
   return /*#__PURE__*/React.createElement("div", {
     style: {
       flex: 1,
@@ -384,15 +419,16 @@ function DrumColumn(props) {
       border: "1px solid ".concat(colors.border),
       borderRadius: 10
     }
-  }, items.map(function (i) {
-    var dist = Math.abs(i - value);
+  }, items.map(function (idx) {
+    var i = drumModValue(idx, count);
+    var dist = drumCircularDist(i, value, count);
     var selected = i === value;
     return /*#__PURE__*/React.createElement("div", {
-      key: i,
+      key: idx,
       "data-drum-item": i,
+      "data-drum-index": idx,
       onClick: function onClick() {
-        onChange(i);
-        scrollToValue(i, true);
+        handleTap(idx);
       },
       style: {
         height: DRUM_ITEM_H,
