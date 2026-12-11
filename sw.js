@@ -5,7 +5,7 @@
 // - HTML（ナビゲーション）はネットワーク優先、取れたら自キャッシュに保存。静的アセットはキャッシュ優先。
 // - 核資産のプリキャッシュは all-or-nothing（1つでも取れなければ install を失敗させ、中途半端なキャッシュを作らない）。
 // - OCR部品（Tesseract）は容量が大きいためベストエフォート（取れた分だけ入れる。初回利用時にもキャッシュされる）。
-const CACHE_VERSION = "tkstg-bundle-v1";
+const CACHE_VERSION = "tkstg-bundle-v2";
 const CACHE_PREFIX = "tkstg-";
 
 // 核資産（同一オリジンの同梱ファイル）: 全件そろうことが install 成功の条件
