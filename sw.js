@@ -5,7 +5,7 @@
 // - HTML（ナビゲーション）はネットワーク優先、取れたら自キャッシュに保存。静的アセットはキャッシュ優先。
 // - 核資産のプリキャッシュは all-or-nothing（1つでも取れなければ install を失敗させ、中途半端なキャッシュを作らない）。
 // 注意: SW の中身かプリキャッシュ対象を変えたら CACHE_VERSION を上げること。ただし版上げは最大1日1回まで。
-const CACHE_VERSION = "tkstg-panel-v1";
+const CACHE_VERSION = "tkstg-lap2-v1";
 const CACHE_PREFIX = "tkstg-";
 
 // 核資産（v13 の従来リストのうち同一オリジンのもの）: 全件そろうことが install 成功の条件
