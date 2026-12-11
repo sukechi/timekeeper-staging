@@ -275,6 +275,153 @@ function parseScheduleInput(timeStr, secStr) {
   };
 }
 
+// TM定時自動開始: ドラムロール選択の計算（純粋関数。スクロール位置⇔値の変換）
+var DRUM_ITEM_H = 36;
+function drumClampValue(v, count) {
+  var n = Math.round(Number(v) || 0);
+  if (n < 0) return 0;
+  if (n > count - 1) return count - 1;
+  return n;
+}
+function drumValueFromScroll(scrollTop, itemH, count) {
+  return drumClampValue(Math.round((scrollTop || 0) / itemH), count);
+}
+function drumScrollTopForValue(v, itemH) {
+  return v * itemH;
+}
+function isValidScheduleHms(h, m, s) {
+  return Number.isInteger(h) && Number.isInteger(m) && Number.isInteger(s) && h >= 0 && h <= 23 && m >= 0 && m <= 59 && s >= 0 && s <= 59;
+}
+
+// TM定時自動開始: モーダル初期値。予約済みならその時刻、無ければ現在＋60秒。
+function scheduleInitialHms(scheduledAt, virtualNow) {
+  var base = scheduledAt ? new Date(scheduledAt) : new Date(virtualNow + 60000);
+  return {
+    h: base.getHours(),
+    m: base.getMinutes(),
+    s: base.getSeconds()
+  };
+}
+
+// TM定時自動開始: ドラムロール選択列（時・分・秒）。縦に回して中央の行を選ぶ。タップでも選べる。
+function DrumColumn(props) {
+  var count = props.count,
+    value = props.value,
+    onChange = props.onChange,
+    unit = props.unit,
+    name = props.name;
+  var ref = useRef(null);
+  var rafRef = useRef(0);
+  var scrollToValue = function scrollToValue(v, smooth) {
+    var el = ref.current;
+    if (!el) return;
+    var top = drumScrollTopForValue(v, DRUM_ITEM_H);
+    if (Math.abs(el.scrollTop - top) < 1) return;
+    if (smooth && el.scrollTo) {
+      try {
+        el.scrollTo({
+          top: top,
+          behavior: "smooth"
+        });
+        return;
+      } catch (_) {}
+    }
+    el.scrollTop = top;
+  };
+  useEffect(function () {
+    scrollToValue(value, false);
+  }, []);
+  useEffect(function () {
+    var el = ref.current;
+    if (!el) return;
+    if (Math.abs(el.scrollTop - drumScrollTopForValue(value, DRUM_ITEM_H)) > DRUM_ITEM_H) scrollToValue(value, true);
+  }, [value]);
+  var handleScroll = function handleScroll() {
+    if (rafRef.current) return;
+    rafRef.current = requestAnimationFrame(function () {
+      rafRef.current = 0;
+      var el = ref.current;
+      if (!el) return;
+      var v = drumValueFromScroll(el.scrollTop, DRUM_ITEM_H, count);
+      if (v !== value) onChange(v);
+    });
+  };
+  var items = [];
+  for (var i = 0; i < count; i++) items.push(i);
+  return /*#__PURE__*/React.createElement("div", {
+    style: {
+      flex: 1,
+      minWidth: 0
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      textAlign: "center",
+      fontSize: 11,
+      color: colors.mutedLight,
+      marginBottom: 4,
+      fontFamily: "sans-serif"
+    }
+  }, unit), /*#__PURE__*/React.createElement("div", {
+    style: {
+      position: "relative"
+    }
+  }, /*#__PURE__*/React.createElement("div", {
+    ref: ref,
+    "data-drum": name,
+    "data-value": value,
+    className: "no-scrollbar",
+    onScroll: handleScroll,
+    style: {
+      height: DRUM_ITEM_H * 5,
+      overflowY: "auto",
+      scrollSnapType: "y mandatory",
+      WebkitOverflowScrolling: "touch",
+      overscrollBehavior: "contain",
+      paddingTop: DRUM_ITEM_H * 2,
+      paddingBottom: DRUM_ITEM_H * 2,
+      boxSizing: "border-box",
+      background: colors.bg,
+      border: "1px solid ".concat(colors.border),
+      borderRadius: 10
+    }
+  }, items.map(function (i) {
+    var dist = Math.abs(i - value);
+    var selected = i === value;
+    return /*#__PURE__*/React.createElement("div", {
+      key: i,
+      "data-drum-item": i,
+      onClick: function onClick() {
+        onChange(i);
+        scrollToValue(i, true);
+      },
+      style: {
+        height: DRUM_ITEM_H,
+        lineHeight: "".concat(DRUM_ITEM_H, "px"),
+        textAlign: "center",
+        scrollSnapAlign: "center",
+        cursor: "pointer",
+        fontFamily: "'Share Tech Mono', monospace",
+        fontSize: selected ? 22 : 17,
+        fontWeight: selected ? 700 : 400,
+        color: selected ? colors.amber : colors.mutedLight,
+        opacity: selected ? 1 : dist === 1 ? 0.55 : 0.3
+      }
+    }, pad(i));
+  })), /*#__PURE__*/React.createElement("div", {
+    style: {
+      position: "absolute",
+      left: 4,
+      right: 4,
+      top: DRUM_ITEM_H * 2,
+      height: DRUM_ITEM_H,
+      borderTop: "1px solid ".concat(colors.amber),
+      borderBottom: "1px solid ".concat(colors.amber),
+      pointerEvents: "none",
+      boxSizing: "border-box"
+    }
+  })));
+}
+
 // TM定時自動開始: 到来した予約を発火させる（純粋関数）。
 // 発火したタイマーは既存の endAt 方式で開始し、予約は解除される（繰り返さない）。
 // 発火が無ければ元の配列をそのまま返す。
@@ -3091,9 +3238,8 @@ function TimerManager(_ref0) {
   // ===== TM定時自動開始 =====
   var handleSaveSchedule = function handleSaveSchedule() {
     if (!scheduleEditItem) return;
-    var parsed = parseScheduleInput(scheduleEditItem.timeStr, scheduleEditItem.secStr);
-    if (!parsed) return;
-    var at = computeScheduledAtMs(parsed.h, parsed.m, parsed.s, Date.now() + timeOffset);
+    if (!isValidScheduleHms(scheduleEditItem.h, scheduleEditItem.m, scheduleEditItem.s)) return;
+    var at = computeScheduledAtMs(scheduleEditItem.h, scheduleEditItem.m, scheduleEditItem.s, Date.now() + timeOffset);
     setTimers(function (prev) {
       return prev.map(function (t) {
         return t.id === scheduleEditItem.id ? {
@@ -3120,10 +3266,9 @@ function TimerManager(_ref0) {
   // 設定モーダル内のプレビュー（入力時刻→発火予定。翌日扱いの判定つき）
   var schedulePreview = function () {
     if (!scheduleEditItem) return null;
-    var parsed = parseScheduleInput(scheduleEditItem.timeStr, scheduleEditItem.secStr);
-    if (!parsed) return null;
+    if (!isValidScheduleHms(scheduleEditItem.h, scheduleEditItem.m, scheduleEditItem.s)) return null;
     var nowV = Date.now() + timeOffset;
-    var at = computeScheduledAtMs(parsed.h, parsed.m, parsed.s, nowV);
+    var at = computeScheduledAtMs(scheduleEditItem.h, scheduleEditItem.m, scheduleEditItem.s, nowV);
     return {
       at: at,
       tomorrow: isScheduleTomorrow(at, nowV)
@@ -3423,8 +3568,7 @@ function TimerManager(_ref0) {
       onEditSchedule: function onEditSchedule(timer) {
         return setScheduleEditItem({
           id: timer.id,
-          timeStr: timer.scheduledAt ? formatScheduleClock(timer.scheduledAt).slice(0, 5) : "",
-          secStr: timer.scheduledAt ? pad(new Date(timer.scheduledAt).getSeconds()) : ""
+          ...scheduleInitialHms(timer.scheduledAt, Date.now() + timeOffset)
         });
       }
     });
@@ -3639,44 +3783,43 @@ function TimerManager(_ref0) {
       marginBottom: 10
     }
   }, "\u23F0 \u5B9A\u6642\u81EA\u52D5\u958B\u59CB"), /*#__PURE__*/React.createElement("div", {
-    className: "flex items-center gap-1.5 mb-2"
-  }, /*#__PURE__*/React.createElement("input", {
-    type: "time",
-    name: "tm-schedule-time",
-    value: scheduleEditItem.timeStr,
-    onChange: function onChange(e) {
+    className: "flex gap-1.5 mb-2"
+  }, /*#__PURE__*/React.createElement(DrumColumn, {
+    count: 24,
+    value: scheduleEditItem.h,
+    unit: "\u6642",
+    name: "tm-schedule-h",
+    onChange: function onChange(v) {
       return setScheduleEditItem({
         ...scheduleEditItem,
-        timeStr: e.target.value
+        h: v
       });
-    },
-    className: "bg-bg border border-amberCustom rounded-[10px] px-[12px] py-2 text-whiteCustom text-[20px] font-mono outline-none flex-1 min-w-0 box-border"
-  }), /*#__PURE__*/React.createElement("input", {
-    type: "text",
-    name: "tm-schedule-sec",
-    inputMode: "numeric",
-    autoComplete: "off",
-    autoCorrect: "off",
-    autoCapitalize: "none",
-    spellCheck: false,
-    maxLength: 2,
-    placeholder: "00",
-    value: scheduleEditItem.secStr || "",
-    onChange: function onChange(e) {
-      var v = e.target.value.replace(/[^0-9]/g, "").slice(0, 2);
+    }
+  }), /*#__PURE__*/React.createElement(DrumColumn, {
+    count: 60,
+    value: scheduleEditItem.m,
+    unit: "\u5206",
+    name: "tm-schedule-m",
+    onChange: function onChange(v) {
       return setScheduleEditItem({
         ...scheduleEditItem,
-        secStr: v
+        m: v
       });
-    },
-    style: {
-      width: '64px',
-      flexShrink: 0
-    },
-    className: "bg-bg border border-amberCustom rounded-[10px] px-[12px] py-2 text-whiteCustom text-[20px] font-mono outline-none box-border text-center"
-  }), /*#__PURE__*/React.createElement("span", {
-    className: "text-[12px] text-mutedLight font-sans shrink-0"
-  }, "\u79D2")), /*#__PURE__*/React.createElement("div", {
+    }
+  }), /*#__PURE__*/React.createElement(DrumColumn, {
+    count: 60,
+    value: scheduleEditItem.s,
+    unit: "\u79D2",
+    name: "tm-schedule-s",
+    onChange: function onChange(v) {
+      return setScheduleEditItem({
+        ...scheduleEditItem,
+        s: v
+      });
+    }
+  })), /*#__PURE__*/React.createElement("div", {
+    className: "text-center text-[11px] text-mutedLight font-sans mb-1"
+  }, "\u56DE\u3057\u3066\u9078\u3076\u304B\u3001\u6570\u5B57\u3092\u30BF\u30C3\u30D7\u3057\u3066\u304F\u3060\u3055\u3044\u3002"), /*#__PURE__*/React.createElement("div", {
     className: "text-[11px] text-mutedLight font-sans leading-relaxed mb-3"
   }, schedulePreview ? /*#__PURE__*/React.createElement("span", null, schedulePreview.tomorrow ? "明日" : "本日", " ", formatScheduleClock(schedulePreview.at), " \u306B\u81EA\u52D5\u3067\u958B\u59CB\u3057\u307E\u3059\u3002", schedulePreview.tomorrow && /*#__PURE__*/React.createElement(React.Fragment, null, /*#__PURE__*/React.createElement("br", null), "\u203B\u5165\u529B\u3057\u305F\u6642\u523B\u304C\u904E\u304E\u3066\u3044\u308B\u305F\u3081\u3001\u7FCC\u65E5\u6271\u3044\u3067\u3059\u3002")) : /*#__PURE__*/React.createElement("span", null, "\u958B\u59CB\u3057\u305F\u3044\u6642\u523B\u3092\u5165\u308C\u3066\u304F\u3060\u3055\u3044\u3002"), /*#__PURE__*/React.createElement("br", null), "\u203B\u30A2\u30D7\u30EA\u3092\u958B\u3044\u3066\u3044\u308B\u9593\u3060\u3051\u6709\u52B9\u3067\u3059\u3002"), /*#__PURE__*/React.createElement("div", {
     className: "flex gap-2"
