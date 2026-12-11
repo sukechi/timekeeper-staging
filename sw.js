@@ -1,14 +1,14 @@
-// TimeKeeper Service Worker（安全化版 / v13+GPS）
-// 方針（2026-11-27 障害調査報告書の SW 恒常ルールに準拠）:
-// - キャッシュ削除は自アプリ接頭辞「tk-」の旧版だけに限定。他アプリのキャッシュには触れない。
+// TimeKeeper Service Worker（試験版 / CDN同梱・完全オフライン対応）
+// 方針（本番SWの恒常ルールを維持）:
+// - キャッシュ削除は自アプリ接頭辞「tkstg-」の旧版だけに限定。他アプリのキャッシュには触れない。
 // - fetch では全体検索（caches.match）を使わず、自キャッシュだけを見る。
 // - HTML（ナビゲーション）はネットワーク優先、取れたら自キャッシュに保存。静的アセットはキャッシュ優先。
 // - 核資産のプリキャッシュは all-or-nothing（1つでも取れなければ install を失敗させ、中途半端なキャッシュを作らない）。
-// 注意: SW の中身かプリキャッシュ対象を変えたら CACHE_VERSION を上げること。ただし版上げは最大1日1回まで。
-const CACHE_VERSION = "tkstg-lap2-v1";
+// - OCR部品（Tesseract）は容量が大きいためベストエフォート（取れた分だけ入れる。初回利用時にもキャッシュされる）。
+const CACHE_VERSION = "tkstg-bundle-v1";
 const CACHE_PREFIX = "tkstg-";
 
-// 核資産（v13 の従来リストのうち同一オリジンのもの）: 全件そろうことが install 成功の条件
+// 核資産（同一オリジンの同梱ファイル）: 全件そろうことが install 成功の条件
 const CORE_URLS = [
   "./",
   "./index.html",
@@ -16,17 +16,32 @@ const CORE_URLS = [
   "./icon-192.png",
   "./icon-512.png",
   "./apple-touch-icon.png",
+  "./vendor/tailwind.css",
+  "./vendor/fonts.css",
+  "./vendor/react.production.min.js",
+  "./vendor/react-dom.production.min.js",
+  "./vendor/Sortable.min.js",
+  "./vendor/fonts/Rajdhani-400-latin.woff2",
+  "./vendor/fonts/Rajdhani-400-latin-ext.woff2",
+  "./vendor/fonts/Rajdhani-400-devanagari.woff2",
+  "./vendor/fonts/Rajdhani-600-latin.woff2",
+  "./vendor/fonts/Rajdhani-600-latin-ext.woff2",
+  "./vendor/fonts/Rajdhani-600-devanagari.woff2",
+  "./vendor/fonts/Rajdhani-700-latin.woff2",
+  "./vendor/fonts/Rajdhani-700-latin-ext.woff2",
+  "./vendor/fonts/Rajdhani-700-devanagari.woff2",
+  "./vendor/fonts/ShareTechMono-400-latin.woff2",
 ];
 
-// 周辺資産（CDN）: ベストエフォート。取れた分だけ入れる（失敗しても install は成功させる）
+// 周辺資産（OCR部品・同梱）: ベストエフォート。取れた分だけ入れる（失敗しても install は成功させる）
 const OPTIONAL_URLS = [
-  "https://cdn.tailwindcss.com",
-  "https://unpkg.com/react@18/umd/react.production.min.js",
-  "https://unpkg.com/react-dom@18/umd/react-dom.production.min.js",
-  "https://unpkg.com/@babel/standalone/babel.min.js",
-  "https://cdn.jsdelivr.net/npm/sortablejs@1.15.0/Sortable.min.js",
-  "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js",
-  "https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@400;600;700&display=swap"
+  "./vendor/tesseract/tesseract.min.js",
+  "./vendor/tesseract/worker.min.js",
+  "./vendor/tesseract/tesseract-core-simd-lstm.wasm.js",
+  "./vendor/tesseract/tesseract-core-simd-lstm.wasm",
+  "./vendor/tesseract/tesseract-core-lstm.wasm.js",
+  "./vendor/tesseract/tesseract-core-lstm.wasm",
+  "./vendor/tesseract/lang-data/jpn.traineddata.gz",
 ];
 
 self.addEventListener("install", (event) => {
@@ -56,8 +71,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    // 自アプリ（接頭辞「tk-」）の旧版だけを削除する。他アプリのキャッシュには触れない。
-    // 対象になる旧名の例: tk-v13 / tk-live-* / tk-light-*
+    // 自アプリ（接頭辞「tkstg-」）の旧版だけを削除する。他アプリのキャッシュには触れない。
     await Promise.all(
       keys
         .filter((k) => k.startsWith(CACHE_PREFIX) && k !== CACHE_VERSION)
